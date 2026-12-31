@@ -1,34 +1,52 @@
-import pickle
+from pathlib import Path
+
+import joblib
 import pandas as pd
-import os
-import requests
 
-MODEL_PATH = "model/xgb_fraud_model.pkl"
-GITHUB_RAW_URL = "https://github.com/MedEzzoghlami/fraud-detection-cloud/raw/refs/heads/main/xgb_fraud_model.pkl"
 
-# Ensure the model folder exists
-os.makedirs("model", exist_ok=True)
+MODEL_PATH = Path(__file__).resolve().parents[1] / "xgb_fraud_model.pkl"
 
-# Download the model if it doesn't exist
-if not os.path.exists(MODEL_PATH):
-    print("Model not found locally. Downloading from GitHub...")
-    response = requests.get(GITHUB_RAW_URL)
-    if response.status_code == 200:
-        with open(MODEL_PATH, "wb") as f:
-            f.write(response.content)
-        print("Model downloaded successfully.")
-    else:
-        raise Exception(f"Failed to download model: {response.status_code}")
 
-# Load model + threshold
-with open(MODEL_PATH, "rb") as f:
-    model, best_threshold = pickle.load(f)
+def _load_model():
+    if not MODEL_PATH.is_file():
+        raise FileNotFoundError(
+            f"Trained model not found at {MODEL_PATH}. "
+            "Place the trusted model artifact at the repository root."
+        )
+
+    artifact = joblib.load(MODEL_PATH)
+    if not isinstance(artifact, (tuple, list)) or len(artifact) != 2:
+        raise ValueError(
+            "The model artifact must contain (model, decision_threshold). "
+            "Retrain/export the model using the project training pipeline."
+        )
+
+    model, threshold = artifact
+    if not hasattr(model, "predict_proba"):
+        raise TypeError("The loaded fraud model must implement predict_proba().")
+
+    threshold = float(threshold)
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("The model decision threshold must be between 0 and 1.")
+
+    return model, threshold
+
+
+model, best_threshold = _load_model()
+
 
 def predict_fraud(input_data: pd.DataFrame):
-    """
-    input_data: pd.DataFrame with same columns as training data
-    returns: predictions (0=not fraud, 1=fraud) and probabilities
-    """
-    proba = model.predict_proba(input_data)[:, 1]
-    pred = (proba >= best_threshold).astype(int)
-    return pred.tolist(), proba.tolist()
+    """Return binary fraud predictions and positive-class probabilities."""
+    if input_data.empty:
+        return [], []
+
+    expected_features = getattr(model, "feature_names_in_", None)
+    if expected_features is not None:
+        missing = set(expected_features) - set(input_data.columns)
+        if missing:
+            raise ValueError(f"Missing model features: {sorted(missing)}")
+        input_data = input_data.loc[:, list(expected_features)]
+
+    probabilities = model.predict_proba(input_data)[:, 1]
+    predictions = (probabilities >= best_threshold).astype(int)
+    return predictions.tolist(), probabilities.tolist()
