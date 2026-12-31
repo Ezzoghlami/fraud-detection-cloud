@@ -144,7 +144,3 @@ can be considered valid. See
 
 See [Security and Operations](docs/security-and-operations.md) for details.
 
-## License
-
-No license file is currently present. Check repository ownership and add an
-appropriate license before allowing reuse or redistribution.
