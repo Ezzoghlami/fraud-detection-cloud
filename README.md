@@ -1,203 +1,150 @@
-***Fraud Detection System
+# Cloud Fraud Detection
 
-A cloud-native fraud detection platform for identifying suspicious financial transactions using Machine Learning.
-The system includes a FastAPI backend, a Streamlit dashboard, a PostgreSQL database, and is fully containerized with Docker and deployed on Render.
+A Python-based demonstration platform for classifying credit-card transactions
+with an XGBoost model. The repository includes a FastAPI prediction API, a
+Streamlit dashboard, SQLAlchemy persistence, and a Docker image for the API.
 
- Table of Contents
+> **Research/demo project:** this repository is not a production payment
+> decisioning system. Do not submit real cardholder data or rely on its
+> predictions for financial decisions.
 
-** Overview **
+## Architecture
 
-Architecture
+```mermaid
+flowchart LR
+    Client[Transaction client] --> API[FastAPI]
+    API --> Model[XGBoost model artifact]
+    API --> DB[(PostgreSQL)]
+    Dashboard[Streamlit dashboard] --> DB
+```
 
-Project Structure
+## Repository layout
 
-Setup & Installation
+```text
+.
+├── app/                 # FastAPI application, schemas, persistence
+├── dashboard/           # Streamlit monitoring dashboard
+├── data/                # Small tracked sample data
+├── model/               # Training and evaluation scripts
+├── src/                 # Synthetic data generator
+├── docs/                # Security and operational notes
+├── Dockerfile           # API container image
+├── requirements.txt
+└── xgb_fraud_model.pkl  # Pre-trained model artifact
+```
 
-Usage
+## Requirements
 
-API
+- Python 3.11
+- PostgreSQL database
+- A trusted model artifact at the repository root named
+  `xgb_fraud_model.pkl`
 
-Dashboard
+## Local setup
 
-Model Training
+Clone this repository:
 
-Logging
-
-Deployment
-
-Future Improvements
-
-License
-
-** Overview **
-
-This project implements an anomaly-based fraud detection system using XGBoost and Isolation Forest. It supports:
-
-* Real-time detection of fraudulent transactions.
-* REST API (FastAPI) to serve predictions.
-* PostgreSQL database for storing results and logs.
-* Streamlit dashboard for monitoring anomalies and alerts.
-* Cloud deployment on Render with Docker.
-
-** Architecture **
-flowchart TD
-    subgraph Client
-    A[User Transaction Request]
-    end
-
-    subgraph Backend
-    B[FastAPI Service] --> C[XGBoost Fraud Model]
-    end
-
-    subgraph Database
-    D[(PostgreSQL Database)]
-    end
-
-    subgraph Dashboard
-    E[Streamlit Dashboard]
-    end
-
-
----
-
-** Project Structure **  
-
-
-fraud-detection-cloud/
-│
-├─ app/ # FastAPI backend app
-│ ├─ app.py # API entry point
-│ ├─ crud.py 
-│ |─ db.py
-│ ├─ dependencies.py
-│ |─init_db.py
-| |─model_utils.py
-│ |─models.py
-| |─schemas.py
-|
-├─ dashboard/ # Streamlit dashboard
-│ └─ streamlit_app.py
-│
-├─ data/ # Datasets
-│ 
-├─ model/ # Training & evaluation scripts
-│ ├─ preprocess_data.py
-│ ├─ train_model.py
-│ ├─ explore_data.py
-│ └─ evaluate_model.py
-|
-├─ tests/ # Unit & API tests
-│
-├─ Dockerfile # Docker config for API
-├─ docker-compose.yml # Multi-service orchestration
-├─ requirements.txt # Dependencies
-├─ transactions.db # Local SQLite (deprecated, now PostgreSQL)
-├─ xgb_fraud_model.pkl # Pre-trained XGBoost model
-└─ README.md
-
-
----
-
-** Setup & Installation **  
-
-###  Clone Repository  
 ```bash
-git clone https://github.com/MedEzzoghlami/fraud-detection-cloud.git
+git clone https://github.com/Ezzoghlami/fraud-detection-cloud.git
 cd fraud-detection-cloud
+python -m venv .venv
+```
 
- Create Virtual Environment
-python -m venv venv
+Activate the environment:
 
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+```
 
-Activate:
+```bash
+# Linux/macOS
+source .venv/bin/activate
+```
 
-Windows: venv\Scripts\activate
+Install dependencies and configure the database:
 
-Linux/Mac: source venv/bin/activate
-
- Install Dependencies
+```bash
 pip install -r requirements.txt
+cp .env.example .env
+```
 
- Usage
- Run API (FastAPI)
-cd app
-uvicorn main:app --reload
+Edit `.env` and set a valid `DATABASE_URL`. Never commit the real value.
+The API and dashboard must each receive this variable in their deployment
+environment. The database tables must exist before predictions can be stored.
 
+## Run the API
 
-Endpoints:
+From the repository root:
 
-POST /predict → send transaction data, get fraud probability
+```bash
+uvicorn app.app:app --reload
+```
 
-GET /health → check service status
+API endpoints:
 
-API is live on Render:
-👉 https://fraud-api-in8d.onrender.com
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/` | Basic service response |
+| GET | `/health` | Process health response |
+| POST | `/predict` | Predict one or more transactions |
+| GET | `/transactions` | Retrieve stored transactions |
 
- Run Dashboard (Streamlit)
-cd dashboard
-streamlit run streamlit_app.py
+The prediction request accepts a JSON array. Each transaction must contain
+`Time`, `V1` through `V28`, and `Amount`. See the Pydantic schema in
+`app/schemas.py` for the exact contract. FastAPI's interactive API
+documentation is available at `/docs`.
 
+## Run the dashboard
 
-Dashboard is live on Render:
-👉 https://fraud-detection-cloud.onrender.com
+In a second terminal, with the same environment variable configured:
 
-🧠 Model Training
+```bash
+streamlit run dashboard/streamlit_app.py
+```
 
-Prepare dataset in /data.
+The dashboard reads persisted predictions from PostgreSQL. It displays an
+empty-state message when no transactions have been recorded.
 
-Preprocess:
+## Docker
 
-python model/preprocess_data.py
+Build and run the API container:
 
+```bash
+docker build -t fraud-detection-api .
+docker run --rm -p 8000:8000 --env-file .env fraud-detection-api
+```
 
-Train XGBoost:
+The Dockerfile packages the API and its model artifact only. The Streamlit
+dashboard is run separately. A Docker Compose file is not currently present
+in the repository, so the previous `docker-compose up` instruction was
+inaccurate.
 
-python model/train_model.py
+## Model training and data
 
+The training scripts reference a separate `creditcard.csv` dataset, which is
+not included in the tracked repository. The tracked `data/transactions.csv`
+is a small synthetic dataset and does not have the same feature schema.
+Obtain the intended dataset separately before running the training pipeline.
 
-Evaluate & save:
+**Important:** the current training code scales `Time` and `Amount`, but
+the API inference path does not apply that scaler. This preprocessing mismatch
+must be resolved and the model artifact regenerated before the predictions
+can be considered valid. See
+[`docs/security-and-operations.md`](docs/security-and-operations.md).
 
-python model/evaluate_model.py
+## Security
 
+- Database credentials must be supplied through `DATABASE_URL`, never
+  hardcoded in source.
+- The previously committed database credential must be rotated; removing it
+  from the latest code does not remove it from Git history.
+- Only load model artifacts from trusted sources.
+- Do not send real payment-card or personal financial data to this demo.
 
- A pre-trained XGBoost model (xgb_fraud_model.pkl) is included.
+See [Security and Operations](docs/security-and-operations.md) for details.
 
- Logging
+## License
 
-Logs are stored in project root:
-
-api.log → API requests
-
-fraud.log → Detected frauds
-
-daily_summary.log → Daily stats
-
-info.log → System activity
-
-☁️ Deployment
-
-API → Dockerized and deployed on Render.
-
-Dashboard → Streamlit app deployed on Render.
-
-Database → PostgreSQL (Render free tier).
-
-Run locally with Docker Compose:
-
-docker-compose up --build
-
-** Future Improvements
-
-Add Kafka for real-time log streaming.
-
-Build React dashboard with alerts & filters.
-
-CI/CD with GitHub Actions.
-
-Integrate Prometheus + Grafana for monitoring.
-
-** License
-
-MIT License
-
-
+No license file is currently present. Check repository ownership and add an
+appropriate license before allowing reuse or redistribution.
