@@ -1,44 +1,80 @@
 import os
+
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 from sqlalchemy import create_engine
-import plotly.express as px
 
-# DATABASE
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    DATABASE_URL = "postgresql+psycopg2://fraud_db_jpjc_user:TJGUo8HE9lVAVWb2cPdwZEEmnbWZBvY5@dpg-d2mledbuibrs73bhvm90-a.frankfurt-postgres.render.com:5432/fraud_db_jpjc"
 
-engine = create_engine(DATABASE_URL)
+st.set_page_config(page_title="Fraud Detection Dashboard", layout="wide")
+st.title("Fraud Detection Dashboard")
+
+
+def get_database_url() -> str:
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        st.error("DATABASE_URL is not configured. Add it to the dashboard environment.")
+        st.stop()
+
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return url
+
+
+@st.cache_resource
+def get_engine():
+    return create_engine(get_database_url(), pool_pre_ping=True)
+
 
 @st.cache_data(ttl=60)
 def load_transactions():
-    df = pd.read_sql("SELECT * FROM transactions ORDER BY id DESC", engine)
-    df['created_at'] = pd.to_datetime(df['created_at'])
-    return df
+    return pd.read_sql(
+        "SELECT * FROM transactions ORDER BY id DESC",
+        get_engine(),
+    )
 
-st.set_page_config(page_title="Fraud Detection Dashboard", layout="wide")
-st.title("💳 Fraud Detection Dashboard")
 
-df = load_transactions()
-total_tx = len(df)
-total_fraud = df['is_fraud'].sum()
-avg_prob = df['probability'].mean()
+try:
+    df = load_transactions()
+except Exception as exc:
+    st.error("Unable to load transactions from the configured database.")
+    st.exception(exc)
+    st.stop()
+
+if df.empty:
+    st.info("No transactions have been recorded yet.")
+    st.stop()
+
+df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce")
+total_transactions = len(df)
+total_fraud = int(df["is_fraud"].fillna(False).sum())
+average_probability = float(df["probability"].mean())
 
 col1, col2, col3 = st.columns(3)
-col1.metric("Total Transactions", total_tx)
-col2.metric("Total Fraudulent", total_fraud)
-col3.metric("Avg Fraud Probability", f"{avg_prob:.2f}")
+col1.metric("Total transactions", total_transactions)
+col2.metric("Flagged as fraud", total_fraud)
+col3.metric("Average fraud probability", f"{average_probability:.2%}")
 
-st.subheader("Latest Transactions")
-st.dataframe(df.tail(20))
+st.subheader("Latest transactions")
+st.dataframe(df.head(20), use_container_width=True)
 
-st.subheader("Fraud Probability Over Time")
-fig = px.line(df, x='created_at', y='probability', color='is_fraud',
-              labels={'is_fraud':'Fraud','probability':'Probability'})
-st.plotly_chart(fig, use_container_width=True)
+st.subheader("Fraud probability over time")
+timeline = df.dropna(subset=["created_at"]).sort_values("created_at")
+if not timeline.empty:
+    fig = px.line(
+        timeline,
+        x="created_at",
+        y="probability",
+        color="is_fraud",
+        labels={"is_fraud": "Flagged as fraud", "probability": "Fraud probability"},
+    )
+    st.plotly_chart(fig, use_container_width=True)
+else:
+    st.info("No valid transaction timestamps are available for the timeline.")
 
-st.subheader("Filter Transactions by Fraud Probability")
-threshold = st.slider("Minimum Probability", 0.0, 1.0, 0.5, 0.01)
-filtered = df[df['probability'] >= threshold]
-st.dataframe(filtered)
+st.subheader("Filter by fraud probability")
+threshold = st.slider("Minimum probability", 0.0, 1.0, 0.5, 0.01)
+filtered = df[df["probability"] >= threshold]
+st.dataframe(filtered, use_container_width=True)
